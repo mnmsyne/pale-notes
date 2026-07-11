@@ -9,6 +9,7 @@ import { NARRATIVE_PROMPT, DATA_ANALYSIS_PROMPT, PRINCIPLE_STYLES, CHAPTER_GUIDE
 import { getItemTemplate } from '@/constants/items';
 import { getAspectEffect } from '@/constants/gameData';
 import { storySystem } from '@/systems/StorySystem';
+import { consumeChatCompletionStream } from '@/utils/sse';
 
 interface GameEngineReturn {
   handleAction: (actionId: string, actionText: string) => Promise<void>;
@@ -612,41 +613,22 @@ export function useGameEngine(): GameEngineReturn {
       });
 
       // Handle Streaming for Narrative
-      const reader = (narrativeResponse as Response).body?.getReader();
-      if (!reader) throw new Error("Failed to get stream reader");
+      const responseBody = (narrativeResponse as Response).body;
+      if (!responseBody) throw new Error("Failed to get response stream");
 
-      const decoder = new TextDecoder();
       let fullNarrative = "";
       let fullReasoning = "";
 
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        const chunk = decoder.decode(value, { stream: true });
-        const lines = chunk.split('\n');
-
-        for (const line of lines) {
-          if (line.startsWith('data: ') && line !== 'data: [DONE]') {
-            try {
-              const data = JSON.parse(line.slice(6));
-              const delta = data.choices[0].delta;
-              
-              if (delta.reasoning_content) {
-                fullReasoning += delta.reasoning_content;
-                setStreamingReasoning(fullReasoning);
-              }
-              
-              if (delta.content) {
-                fullNarrative += delta.content;
-                setStreamingContent(fullNarrative);
-              }
-            } catch (e) {
-              console.error("Error parsing stream chunk", e);
-            }
-          }
+      await consumeChatCompletionStream(responseBody, {
+        onReasoningContent: content => {
+          fullReasoning += content;
+          setStreamingReasoning(fullReasoning);
+        },
+        onContent: content => {
+          fullNarrative += content;
+          setStreamingContent(fullNarrative);
         }
-      }
+      });
       
       // console.log("--- [Narrative AI Output] ---");
       // console.log(fullNarrative);
