@@ -159,12 +159,151 @@ export interface GameState {
   setCurrentOptions: (options: any[]) => void
   
   // Snapshot Actions
-  lastStateSnapshot: any | null
+  lastStateSnapshot: SerializableGameState | null
   saveSnapshot: () => void
   restoreSnapshot: () => void
   exportData: () => string
   importData: (json: string) => boolean
 }
+
+export const SERIALIZABLE_GAME_STATE_KEYS = [
+  'resources',
+  'aspects',
+  'inventory',
+  'lores',
+  'rites',
+  'languages',
+  'characters',
+  'locations',
+  'unlockedDoors',
+  'stage',
+  'location',
+  'time',
+  'identity',
+  'history',
+  'summary',
+  'tags',
+  'story',
+  'currentOptions',
+  'isGameStarted',
+  'knownFacts',
+  'facts',
+  'readBooks',
+  'masteredLores',
+  'playerName',
+  'playerGender',
+  'playerAppearance',
+  'playerDescription',
+  'turnsSinceLastMajorEvent'
+] as const
+
+type SerializableGameStateKey = (typeof SERIALIZABLE_GAME_STATE_KEYS)[number]
+export type SerializableGameState = Pick<GameState, SerializableGameStateKey>
+
+export function pickGameData(
+  state: Pick<GameState, SerializableGameStateKey>
+): SerializableGameState {
+  return Object.fromEntries(
+    SERIALIZABLE_GAME_STATE_KEYS.map((key) => [key, state[key]])
+  ) as SerializableGameState
+}
+
+const RESOURCE_KEYS = ['funds', 'health', 'maxHealth', 'sanity', 'maxSanity'] as const
+const ASPECT_KEYS = ['lantern', 'forge', 'edge', 'winter', 'heart', 'grail', 'moth', 'knock'] as const
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+const isFiniteNumber = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value)
+
+const isStringArray = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((entry) => typeof entry === 'string')
+
+const hasStringFields = (value: unknown, fields: readonly string[]): boolean =>
+  isRecord(value) && fields.every((field) => typeof value[field] === 'string')
+
+const hasNumericFields = (value: unknown, fields: readonly string[]): boolean =>
+  isRecord(value) && fields.every((field) => isFiniteNumber(value[field]))
+
+function isSerializableGameState(value: unknown): value is SerializableGameState {
+  if (!isRecord(value)) return false
+  if (!SERIALIZABLE_GAME_STATE_KEYS.every((key) => Object.prototype.hasOwnProperty.call(value, key))) {
+    return false
+  }
+
+  if (!hasNumericFields(value.resources, RESOURCE_KEYS)) return false
+  if (!hasNumericFields(value.aspects, ASPECT_KEYS)) return false
+  if (!hasNumericFields(value.time, ['year', 'month', 'day', 'hour', 'minute'])) return false
+
+  if (!Array.isArray(value.inventory) || !value.inventory.every((item) =>
+    hasStringFields(item, ['id', 'name', 'description']) && isStringArray(item.tags)
+  )) return false
+
+  if (!Array.isArray(value.characters) || !value.characters.every((character) =>
+    hasStringFields(character, ['id', 'name', 'description', 'relationship', 'status']) &&
+    (character.location === undefined || typeof character.location === 'string') &&
+    (character.stats === undefined || (
+      isRecord(character.stats) && Object.entries(character.stats).every(([key, stat]) =>
+        ASPECT_KEYS.includes(key as keyof AspectState) && isFiniteNumber(stat)
+      )
+    ))
+  )) return false
+
+  if (!Array.isArray(value.history) || !value.history.every((message) =>
+    isRecord(message) &&
+    (message.role === 'user' || message.role === 'assistant' || message.role === 'system') &&
+    typeof message.content === 'string' &&
+    (message.timestamp === undefined || isFiniteNumber(message.timestamp))
+  )) return false
+
+  if (!isRecord(value.story) || typeof value.story.currentChapter !== 'number' ||
+      !Number.isInteger(value.story.currentChapter) || value.story.currentChapter < 0 ||
+      !(value.story.chapterTitle === null || typeof value.story.chapterTitle === 'string') ||
+      !isStringArray(value.story.completedEvents) ||
+      !(value.story.activeEventId === null || typeof value.story.activeEventId === 'string') ||
+      !isRecord(value.story.flags) || !Object.values(value.story.flags).every((flag) => typeof flag === 'boolean') ||
+      !(value.story.origin === null || value.story.origin === 'rich' || value.story.origin === 'doctor' || value.story.origin === 'detective') ||
+      !(value.story.childhood === null || typeof value.story.childhood === 'string') ||
+      !(value.story.uniqueTrait === null || typeof value.story.uniqueTrait === 'string')) return false
+
+  if (!Array.isArray(value.lores) || !value.lores.every((lore) =>
+    hasStringFields(lore, ['id', 'name', 'description']) &&
+    ASPECT_KEYS.includes(lore.principle as keyof AspectState) && isFiniteNumber(lore.level)
+  )) return false
+  if (!Array.isArray(value.rites) || !value.rites.every((rite) =>
+    hasStringFields(rite, ['id', 'name', 'description']) && isStringArray(rite.requirements)
+  )) return false
+  if (!Array.isArray(value.languages) || !value.languages.every((language) =>
+    hasStringFields(language, ['id', 'name', 'description', 'script'])
+  )) return false
+  if (!Array.isArray(value.locations) || !value.locations.every((location) =>
+    hasStringFields(location, ['id', 'name', 'description']) && typeof location.isUnlocked === 'boolean'
+  )) return false
+  if (!Array.isArray(value.facts) || !value.facts.every((fact) =>
+    hasStringFields(fact, ['id', 'name', 'description'])
+  )) return false
+  if (!Array.isArray(value.currentOptions) || !value.currentOptions.every((option) =>
+    hasStringFields(option, ['id', 'text'])
+  )) return false
+
+  if (!isStringArray(value.unlockedDoors) || !isStringArray(value.tags) ||
+      !isStringArray(value.knownFacts) || !isStringArray(value.readBooks) ||
+      !isStringArray(value.masteredLores)) return false
+
+  if (typeof value.stage !== 'string' || typeof value.location !== 'string' ||
+      typeof value.identity !== 'string' || typeof value.summary !== 'string' ||
+      typeof value.isGameStarted !== 'boolean' || typeof value.playerName !== 'string' ||
+      !(value.playerGender === 'male' || value.playerGender === 'female' || value.playerGender === 'other') ||
+      typeof value.playerAppearance !== 'string' || typeof value.playerDescription !== 'string' ||
+      typeof value.turnsSinceLastMajorEvent !== 'number' ||
+      !Number.isInteger(value.turnsSinceLastMajorEvent) || value.turnsSinceLastMajorEvent < 0) return false
+
+  return true
+}
+
+const cloneGameData = (state: Pick<GameState, SerializableGameStateKey>): SerializableGameState =>
+  JSON.parse(JSON.stringify(pickGameData(state))) as SerializableGameState
 
 const INITIAL_STATE = {
   resources: {
@@ -352,88 +491,22 @@ export const useGameStore = create<GameState>()(
       }),
       setCurrentOptions: (options) => set({ currentOptions: options }),
 
-      saveSnapshot: () => set((state) => {
-        const snapshot = {
-          resources: state.resources,
-          aspects: state.aspects,
-          inventory: state.inventory,
-          lores: state.lores,
-          rites: state.rites,
-          languages: state.languages,
-          characters: state.characters,
-          locations: state.locations,
-          unlockedDoors: state.unlockedDoors,
-          stage: state.stage,
-          location: state.location,
-          time: state.time,
-          identity: state.identity,
-          history: state.history,
-          summary: state.summary,
-          tags: state.tags,
-          story: state.story,
-          currentOptions: state.currentOptions,
-          isGameStarted: state.isGameStarted,
-          knownFacts: state.knownFacts,
-          facts: state.facts,
-          readBooks: state.readBooks,
-          masteredLores: state.masteredLores,
-          playerDescription: state.playerDescription
-        };
-        return { lastStateSnapshot: JSON.parse(JSON.stringify(snapshot)) };
-      }),
+      saveSnapshot: () => set((state) => ({ lastStateSnapshot: cloneGameData(state) })),
 
       // Export current game data as a JSON string (only data, no functions)
-      exportData: () => {
-        const state = get();
-        const snapshot = {
-          resources: state.resources,
-          aspects: state.aspects,
-          inventory: state.inventory,
-          lores: state.lores,
-          rites: state.rites,
-          languages: state.languages,
-          characters: state.characters,
-          locations: state.locations,
-          unlockedDoors: state.unlockedDoors,
-          stage: state.stage,
-          location: state.location,
-          time: state.time,
-          identity: state.identity,
-          history: state.history,
-          summary: state.summary,
-          tags: state.tags,
-          story: state.story,
-          currentOptions: state.currentOptions,
-          isGameStarted: state.isGameStarted,
-          knownFacts: state.knownFacts,
-          facts: state.facts,
-          readBooks: state.readBooks,
-          masteredLores: state.masteredLores,
-          playerName: state.playerName,
-          playerGender: state.playerGender,
-          playerAppearance: state.playerAppearance,
-          playerDescription: state.playerDescription,
-          turnsSinceLastMajorEvent: state.turnsSinceLastMajorEvent
-        };
-        return JSON.stringify(snapshot, null, 2);
-      },
+      exportData: () => JSON.stringify(pickGameData(get()), null, 2),
 
-      // Import game data from a JSON string. Only keys present in INITIAL_STATE will be applied.
+      // Import only complete, structurally valid data produced by exportData().
       importData: (jsonStr: string) => {
         try {
-          const parsed = JSON.parse(jsonStr);
-          if (typeof parsed !== 'object' || parsed === null) return false;
-          const allowedKeys = Object.keys(INITIAL_STATE) as (keyof typeof INITIAL_STATE)[];
-          const patch: any = {};
-          for (const k of allowedKeys) {
-            if (k in parsed) patch[k] = (parsed as any)[k];
-          }
-          // Apply patch to state
-          set(() => patch as any);
+          const parsed: unknown = JSON.parse(jsonStr)
+          if (!isSerializableGameState(parsed)) return false
+
+          set({ ...cloneGameData(parsed), lastStateSnapshot: null })
           try { useUIStore.setState({ autoFollow: true }); } catch (e) { /* ignore */ }
-          return true;
+          return true
         } catch (e) {
-          return false;
+          return false
         }
       },
 
